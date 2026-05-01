@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>drone-ai · live + upload + benchmarks</title>
+<style>
+  :root {
+    --bg: #0b0d10; --panel: #14181d; --line: #1f262d;
+    --text: #d8e0e8; --muted: #7a8794;
+    --accent: #5cf3a3; --warn: #ffb347; --bad: #ff6b6b; --info: #6ec5ff;
+  }
+  html, body { background: var(--bg); color: var(--text); margin: 0; height: 100%; font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .wrap { display: grid; grid-template-columns: 1fr 380px; height: 100vh; gap: 12px; padding: 12px; box-sizing: border-box; }
+  .stage { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+  h1 { margin: 0 0 4px 0; font-size: 13px; letter-spacing: 0.05em; }
+  .sub { color: var(--muted); font-size: 11px; margin-top: -2px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button, label.btn { background: #1c232b; color: var(--text); border: 1px solid var(--line); padding: 7px 11px; border-radius: 6px; font: inherit; cursor: pointer; font-size: 12px; }
+  button:hover, label.btn:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #0b0d10; border-color: var(--accent); }
+  button.danger { color: var(--bad); }
+  .stat { display: flex; justify-content: space-between; padding: 3px 0; font-size: 12px; border-bottom: 1px dashed var(--line); }
+  .stat:last-child { border: 0; }
+  .stat .k { color: var(--muted); }
+  .badge { display: inline-block; width: 8px; height: 8px; border-radius: 50%; vertical-align: middle; margin-right: 6px; }
+  .badge.ok { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .badge.busy { background: var(--warn); }
+  .badge.off { background: #555; }
+  .badge.bad { background: var(--bad); }
+  .tracks { display: flex; flex-direction: column; gap: 4px; }
+  .track { display: flex; justify-content: space-between; padding: 4px 6px; background: #181d23; border-radius: 4px; font-size: 11px; }
+  .caption { font-size: 12px; color: var(--text); padding: 6px; background: #0e1216; border-left: 2px solid var(--accent); border-radius: 0 4px 4px 0; }
+  input[type=file] { display: none; }
+  input[type=text], input[type=url] { width: 100%; padding: 6px 8px; background: #0e1216; color: var(--text); border: 1px solid var(--line); border-radius: 4px; font: inherit; box-sizing: border-box; font-size: 12px; }
+  .progressbar { height: 4px; background: #1c232b; border-radius: 2px; overflow: hidden; }
+  .progressbar > div { height: 100%; background: var(--accent); transition: width 0.2s; }
+  .footer { color: var(--muted); font-size: 10px; }
+  .modes { display: flex; gap: 4px; padding: 2px; background: #0e1216; border: 1px solid var(--line); border-radius: 6px; }
+  .modes button { flex: 1; border: 0; background: transparent; padding: 6px 12px; }
+  .modes button.active { background: var(--line); color: var(--accent); border: 0; }
+  .hidden { display: none !important; }
+  .section-title { font-size: 11px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  .gpu-card { padding: 6px; background: #0e1216; border-radius: 4px; margin-bottom: 6px; font-size: 11px; }
+  .gpu-card .gpu-name { color: var(--info); margin-bottom: 4px; }
+  .meter { height: 4px; background: #1c232b; border-radius: 2px; overflow: hidden; margin: 2px 0; }
+  .meter > div { height: 100%; transition: width 0.3s; }
+  .meter.util > div { background: var(--accent); }
+  .meter.mem > div { background: var(--info); }
+  .meter.temp > div { background: var(--warn); }
+  .gpu-row { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: 1px; }
+  .perf-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; font-size: 11px; }
+  .perf-grid .k { color: var(--muted); }
+  .perf-grid .v { text-align: right; font-variant-numeric: tabular-nums; }
+  .v.ok { color: var(--accent); }
+  .v.warn { color: var(--warn); }
+  .v.bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="stage" id="stage">
+    <video id="video" autoplay muted playsinline controls></video>
+    <canvas id="overlay"></canvas>
+  </div>
+
+  <div class="panel">
+    <div>
+      <h1>DRONE-AI · YOLOv11s + Gemma 4</h1>
+      <div class="sub">live streaming · batch upload · benchmarks</div>
+    </div>
+
+    <div class="modes">
+      <button id="modeLive" class="active">LIVE</button>
+      <button id="modeUpload">UPLOAD</button>
+    </div>
+
+    <div id="liveControls">
+      <div style="margin-bottom: 6px;">
+        <div class="sub" style="margin-bottom: 4px;">WebSocket</div>
+        <input id="wsUrl" type="url" value="ws://192.168.50.168:8000/ws/live" />
+      </div>
+      <div class="row">
+        <button id="useCam">Webcam</button>
+        <label class="btn">Pick video<input id="useFile" type="file" accept="video/*" /></label>
+        <button id="connect" class="primary">Connect</button>
+        <button id="disconnect" class="danger">Stop</button>
+      </div>
+    </div>
+
+    <div id="uploadControls" class="hidden">
+      <div style="margin-bottom: 6px;">
+        <div class="sub" style="margin-bottom: 4px;">HTTP base</div>
+        <input id="apiUrl" type="url" value="http://192.168.50.168:8000" />
+      </div>
+      <div class="row">
+        <label class="btn">Pick file<input id="upFile" type="file" accept="video/*" /></label>
+        <button id="upSubmit" class="primary">Upload + process</button>
+        <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);">
+          <input id="upVlm" type="checkbox" checked /> caption
+        </label>
+      </div>
+      <div id="upFileLabel" class="sub" style="margin-top: 4px;">no file picked</div>
+      <div style="margin-top: 6px;">
+        <div class="stat"><span class="k"><span id="upDot" class="badge off"></span>state</span><span id="upState">idle</span></div>
+        <div class="progressbar" style="margin-top:4px;"><div id="upBar" style="width: 0%"></div></div>
+        <div class="stat"><span class="k">job id</span><span id="upJob">—</span></div>
+        <div class="stat"><span class="k">elapsed / tracks</span><span id="upElapsed">— / —</span></div>
+      </div>
+    </div>
+
+    <!-- BENCHMARK PANEL -->
+    <div>
+      <div class="section-title">BENCHMARK</div>
+      <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 6px;">
+        <span id="liveDot" class="badge off"></span>
+        <span id="liveState" style="font-size: 11px;">idle</span>
+      </div>
+      <div class="perf-grid">
+        <span class="k">FPS in / out</span><span class="v"><span id="fpsTx">0</span> / <span id="fpsRx">0</span></span>
+        <span class="k">RTT (ms)</span><span class="v" id="lat">—</span>
+        <span class="k">decode (ms)</span><span class="v" id="tDecode">—</span>
+        <span class="k">YOLO infer (ms)</span><span class="v" id="tInfer">—</span>
+        <span class="k">server total (ms)</span><span class="v" id="tTotal">—</span>
+        <span class="k">network (ms)</span><span class="v" id="tNet">—</span>
+        <span class="k">bandwidth in</span><span class="v" id="bw">—</span>
+        <span class="k">tracks</span><span class="v" id="nTracks">0</span>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">GPUs</div>
+      <div id="gpuList">loading…</div>
+    </div>
+
+    <!-- Tracks -->
+    <div>
+      <div class="section-title">Tracks</div>
+      <div class="tracks" id="tracks"></div>
+    </div>
+
+    <div id="capWrap" class="hidden">
+      <div class="section-title">Captions</div>
+      <div id="capList" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+
+    <div class="footer">
+      live: 10 FPS / 1280px JPEG · solid = past trail · dashed = predicted future (~1.5s) · GPU stats poll 1s
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const video = $('video'), overlay = $('overlay'), ctx = overlay.getContext('2d');
+
+const colorFor = (id) => `hsl(${(id * 67) % 360} 80% 60%)`;
+
+// =========================== mode switching =================================
+function setMode(m) {
+  liveStop();
+  if (m === 'live') {
+    $('modeLive').classList.add('active'); $('modeUpload').classList.remove('active');
+    $('liveControls').classList.remove('hidden'); $('uploadControls').classList.add('hidden');
+    video.controls = false; video.loop = true;
+  } else {
+    $('modeUpload').classList.add('active'); $('modeLive').classList.remove('active');
+    $('liveControls').classList.add('hidden'); $('uploadControls').classList.remove('hidden');
+    video.controls = true; video.loop = false;
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+  }
+}
+$('modeLive').onclick = () => setMode('live');
+$('modeUpload').onclick = () => setMode('upload');
+
+function fitOverlay() {
+  overlay.width = video.videoWidth || 1280;
+  overlay.height = video.videoHeight || 720;
+}
+video.addEventListener('loadedmetadata', fitOverlay);
+
+// =========================== LIVE ===========================================
+let ws = null, stream = null, sendTimer = null, drawTimer = null, statTimer = null;
+let lastDetections = [], txCount = 0, rxCount = 0, frameId = 0;
+let bytesIn = 0;
+let lastDecode = 0, lastInfer = 0, lastTotal = 0;
+const pending = new Map();
+
+const off = document.createElement('canvas');
+const offCtx = off.getContext('2d');
+
+function setLiveState(s, kind = 'off') {
+  $('liveState').textContent = s;
+  $('liveDot').className = 'badge ' + kind;
+}
+
+$('useCam').onclick = async () => {
+  liveStop();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
+    video.srcObject = stream; video.src = ''; await video.play();
+    fitOverlay();
+    setLiveState('webcam ready · click Connect', 'ok');
+  } catch (e) { setLiveState('webcam error: ' + e.message, 'bad'); }
+};
+
+$('useFile').onchange = (e) => {
+  liveStop();
+  const f = e.target.files[0]; if (!f) return;
+  video.srcObject = null;
+  video.src = URL.createObjectURL(f);
+  video.loop = true; video.play();
+  setLiveState('video loaded · click Connect', 'ok');
+};
+
+$('connect').onclick = () => {
+  if (ws && ws.readyState === 1) return;
+  setLiveState('connecting…', 'busy');
+  ws = new WebSocket($('wsUrl').value.trim());
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { setLiveState('connected', 'ok'); startSendLoop(); };
+  ws.onclose = () => { setLiveState('disconnected', 'off'); stopSendLoop(); };
+  ws.onerror = () => setLiveState('ws error', 'bad');
+  ws.onmessage = (ev) => {
+    rxCount++;
+    let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.error) { setLiveState('server: ' + msg.error, 'bad'); return; }
+    const sentAt = pending.get(msg.frame);
+    if (sentAt) {
+      const lat = performance.now() - sentAt;
+      $('lat').textContent = lat.toFixed(0);
+      const net = Math.max(0, lat - (msg.t_total_ms || 0));
+      $('tNet').textContent = net.toFixed(0);
+      pending.delete(msg.frame);
+    }
+    if (msg.t_decode_ms != null) { lastDecode = msg.t_decode_ms; $('tDecode').textContent = msg.t_decode_ms.toFixed(2); }
+    if (msg.t_infer_ms != null)  { lastInfer = msg.t_infer_ms;  $('tInfer').textContent = msg.t_infer_ms.toFixed(2); }
+    if (msg.t_total_ms != null)  { lastTotal = msg.t_total_ms;  $('tTotal').textContent = msg.t_total_ms.toFixed(2); }
+    if (msg.frame_bytes) bytesIn += msg.frame_bytes;
+    lastDetections = msg.detections || [];
+  };
+};
+$('disconnect').onclick = () => liveStop();
+
+function liveStop() {
+  stopSendLoop();
+  if (ws) { try { ws.close(); } catch {} ws = null; }
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
+  lastDetections = [];
+}
+
+function startSendLoop() {
+  sendTimer = setInterval(() => {
+    if (!ws || ws.readyState !== 1 || video.readyState < 2) return;
+    const w = Math.min(video.videoWidth, 1280);
+    const h = Math.round(w * (video.videoHeight / video.videoWidth));
+    off.width = w; off.height = h;
+    offCtx.drawImage(video, 0, 0, w, h);
+    off.toBlob(async (blob) => {
+      if (!blob || !ws || ws.readyState !== 1) return;
+      const arr = await blob.arrayBuffer();
+      frameId++;
+      pending.set(frameId, performance.now());
+      ws.send(arr); txCount++;
+    }, 'image/jpeg', 0.7);
+  }, 100);
+
+  const renderLoop = () => { drawOverlayLive(); drawTimer = requestAnimationFrame(renderLoop); };
+  drawTimer = requestAnimationFrame(renderLoop);
+
+  let lastTx = 0, lastRx = 0, lastBytes = 0;
+  statTimer = setInterval(() => {
+    const dTx = txCount - lastTx, dRx = rxCount - lastRx, dBy = bytesIn - lastBytes;
+    $('fpsTx').textContent = dTx;
+    $('fpsRx').textContent = dRx;
+    $('bw').textContent = dBy > 1024 * 1024 ? (dBy / 1024 / 1024).toFixed(2) + ' MB/s' : (dBy / 1024).toFixed(0) + ' KB/s';
+    lastTx = txCount; lastRx = rxCount; lastBytes = bytesIn;
+  }, 1000);
+}
+
+function stopSendLoop() {
+  if (sendTimer) { clearInterval(sendTimer); sendTimer = null; }
+  if (drawTimer) { cancelAnimationFrame(drawTimer); drawTimer = null; }
+  if (statTimer) { clearInterval(statTimer); statTimer = null; }
+}
+
+function drawOverlayLive() {
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
+  for (const d of lastDetections) {
+    const [x1, y1, x2, y2] = d.box;
+    const c = colorFor(d.id);
+    ctx.lineWidth = Math.max(2, overlay.width * 0.0025);
+    ctx.strokeStyle = c; ctx.fillStyle = c;
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    // past trail (solid)
+    if (d.trail && d.trail.length > 1) {
+      ctx.beginPath();
+      ctx.setLineDash([]);
+      ctx.moveTo(d.trail[0][0], d.trail[0][1]);
+      for (let i = 1; i < d.trail.length; i++) ctx.lineTo(d.trail[i][0], d.trail[i][1]);
+      ctx.stroke();
+    }
+    // predicted future (dashed, fading)
+    if (d.future && d.future.length > 0) {
+      const tail = d.trail && d.trail.length ? d.trail[d.trail.length - 1] : null;
+      if (tail) {
+        const seg = [tail, ...d.future];
+        // multi-segment with decreasing alpha, then dashed
+        ctx.setLineDash([8, 6]);
+        for (let i = 1; i < seg.length; i++) {
+          const t = 1 - (i - 1) / seg.length;
+          ctx.globalAlpha = 0.15 + 0.6 * t;
+          ctx.beginPath();
+          ctx.moveTo(seg[i - 1][0], seg[i - 1][1]);
+          ctx.lineTo(seg[i][0], seg[i][1]);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        ctx.setLineDash([]);
+        // marker at predicted endpoint
+        const end = seg[seg.length - 1];
+        ctx.beginPath();
+        ctx.arc(end[0], end[1], Math.max(4, overlay.width * 0.004), 0, Math.PI * 2);
+        ctx.fillStyle = c;
+        ctx.fill();
+      }
+    }
+    const label = `id ${d.id}  ${d.conf.toFixed(2)}`;
+    ctx.font = `${Math.max(14, overlay.width * 0.012)}px ui-monospace, monospace`;
+    const m = ctx.measureText(label);
+    ctx.fillStyle = c;
+    ctx.fillRect(x1, Math.max(0, y1 - 22), m.width + 12, 22);
+    ctx.fillStyle = '#0b0d10';
+    ctx.fillText(label, x1 + 6, Math.max(16, y1 - 6));
+  }
+  $('nTracks').textContent = lastDetections.length;
+  $('tracks').innerHTML = lastDetections.map(d =>
+    `<div class="track" style="border-left:3px solid ${colorFor(d.id)};">
+       <span>id ${d.id}</span><span>${d.conf.toFixed(2)} · pts ${d.trail ? d.trail.length : 0}</span>
+     </div>`).join('');
+}
+
+// =========================== UPLOAD =========================================
+let upChosenFile = null, upJobId = null, upPoll = null;
+
+function setUpState(s, kind = 'off') {
+  $('upState').textContent = s;
+  $('upDot').className = 'badge ' + kind;
+}
+
+$('upFile').onchange = (e) => {
+  upChosenFile = e.target.files[0] || null;
+  $('upFileLabel').textContent = upChosenFile ? upChosenFile.name : 'no file picked';
+};
+
+$('upSubmit').onclick = async () => {
+  if (!upChosenFile) { setUpState('pick a file first', 'bad'); return; }
+  const base = $('apiUrl').value.trim().replace(/\/$/, '');
+  setUpState('uploading…', 'busy');
+  $('upBar').style.width = '5%';
+  const fd = new FormData();
+  fd.append('file', upChosenFile);
+  fd.append('vlm', $('upVlm').checked ? 'true' : 'false');
+  let res;
+  try { res = await fetch(base + '/upload', { method: 'POST', body: fd }); }
+  catch (e) { setUpState('upload error: ' + e.message, 'bad'); return; }
+  if (!res.ok) { setUpState('upload failed: ' + res.status, 'bad'); return; }
+  const { job_id } = await res.json();
+  upJobId = job_id;
+  $('upJob').textContent = job_id;
+  $('upBar').style.width = '15%';
+  setUpState('processing…', 'busy');
+  if (upPoll) clearInterval(upPoll);
+  upPoll = setInterval(() => pollUpload(base), 1500);
+};
+
+async function pollUpload(base) {
+  if (!upJobId) return;
+  let s;
+  try { s = await fetch(base + '/status/' + upJobId).then(r => r.json()); } catch { return; }
+  $('upBar').style.width = Math.round(Math.max(15, s.progress * 100)) + '%';
+  setUpState(s.message || s.state, s.state === 'done' ? 'ok' : (s.state === 'failed' ? 'bad' : 'busy'));
+  if (s.state === 'done') {
+    clearInterval(upPoll); upPoll = null;
+    video.srcObject = null;
+    video.src = base + '/video/' + upJobId + '?t=' + Date.now();
+    video.play();
+    const t = await fetch(base + '/tracks/' + upJobId).then(r => r.json());
+    $('upElapsed').textContent = `${t.elapsed_s || s.elapsed_s || '?'}s / ${t.n_tracks}`;
+    renderUploadTracks(t.summaries || []);
+  } else if (s.state === 'failed') {
+    clearInterval(upPoll); upPoll = null;
+  }
+}
+
+function renderUploadTracks(summaries) {
+  summaries.sort((a, b) => b.duration_s - a.duration_s);
+  $('tracks').innerHTML = summaries.map(s =>
+    `<div class="track" style="border-left:3px solid ${colorFor(s.track_id)};">
+       <span>id ${s.track_id}</span>
+       <span>${s.duration_s.toFixed(1)}s · ${s.n_points} pts · conf ${s.max_conf.toFixed(2)}</span>
+     </div>`).join('');
+  const caps = summaries.flatMap(s => (s.captions || []).map(c => ({ ...c, track_id: s.track_id })));
+  if (caps.length) {
+    $('capWrap').classList.remove('hidden');
+    $('capList').innerHTML = caps.map(c =>
+      `<div class="caption">
+         <div class="sub">id ${c.track_id} · t=${c.t_sec.toFixed(1)}s</div>
+         ${c.caption}
+       </div>`).join('');
+  } else {
+    $('capWrap').classList.add('hidden');
+  }
+}
+
+// =========================== GPU stats poll =================================
+function gpuClass(util) { return util > 80 ? 'bad' : util > 50 ? 'warn' : 'ok'; }
+async function pollGpu() {
+  const base = $('apiUrl').value.trim().replace(/\/$/, '');
+  try {
+    const r = await fetch(base + '/gpu_stats').then(r => r.json());
+    if (!r.gpus) return;
+    $('gpuList').innerHTML = r.gpus.map(g => {
+      if (g.error) return `<div class="gpu-card">err: ${g.error}</div>`;
+      const memPct = (g.mem_used / g.mem_total) * 100;
+      const tempPct = Math.min(100, (g.temp / 90) * 100);
+      const powerPct = g.power && g.power_limit ? (g.power / g.power_limit) * 100 : 0;
+      return `
+        <div class="gpu-card">
+          <div class="gpu-name">[${g.i}] ${g.name.replace('NVIDIA GeForce ','')}</div>
+          <div class="gpu-row"><span>util</span><span>${g.util.toFixed(0)}%</span></div>
+          <div class="meter util"><div style="width:${g.util}%"></div></div>
+          <div class="gpu-row"><span>vram</span><span>${(g.mem_used/1024).toFixed(1)} / ${(g.mem_total/1024).toFixed(0)} GB · ${memPct.toFixed(0)}%</span></div>
+          <div class="meter mem"><div style="width:${memPct}%"></div></div>
+          <div class="gpu-row"><span>temp · power</span><span>${g.temp.toFixed(0)}°C · ${g.power ? g.power.toFixed(0)+'W / '+g.power_limit.toFixed(0)+'W' : '—'}</span></div>
+          <div class="meter temp"><div style="width:${tempPct}%"></div></div>
+        </div>`;
+    }).join('');
+  } catch (e) {
+    $('gpuList').innerHTML = `<div class="gpu-card">offline: ${e.message}</div>`;
+  }
+}
+pollGpu();
+setInterval(pollGpu, 1000);
+</script>
+</body>
+</html>

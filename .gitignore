@@ -32,3 +32,4 @@ yolo*.pt
 # Editor / OS noise
 .idea/
 .vscode/
+server_jobs/

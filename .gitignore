@@ -1,0 +1,34 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+
+# Data + datasets
+data/
+
+# Models / runs / training output
+models/
+runs/
+output/
+logs/
+
+# Cached YOLO weights
+yolo*.pt
+
+# Media / binaries
+*.mp4
+*.MP4
+*.mov
+*.MOV
+*.avi
+*.jpg
+*.JPG
+*.jpeg
+*.png
+*.npy
+*.safetensors
+
+# Editor / OS noise
+.idea/
+.vscode/
